@@ -1,0 +1,441 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Solar Surge: India PV Trivia</title>
+    
+    <!-- Tailwind CSS CDN -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <!-- React & ReactDOM CDN -->
+    <script src="https://unpkg.com/react@18/umd/react.development.js"></script>
+    <script src="https://unpkg.com/react-dom@18/umd/react-dom.development.js"></script>
+    
+    <!-- Babel Standalone for in-browser JSX transpilation -->
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    
+    <!-- Google Gemini AI SDK via ES Module Shim -->
+    <script type="module">
+        import { GoogleGenAI, Type } from "https://aistudiocdn.com/@google/genai@^1.21.0";
+        window.GoogleGenAI = GoogleGenAI;
+        window.GenAIType = Type;
+    </script>
+    <style>
+      /* Simple animation for loading spinner */
+      @keyframes spin-slow {
+        from { transform: rotate(0deg); }
+        to { transform: rotate(360deg); }
+      }
+      .animate-spin-slow {
+        animation: spin-slow 3s linear infinite;
+      }
+    </style>
+</head>
+<body class="bg-slate-900">
+    <div id="root"></div>
+
+    <!-- 
+      IMPORTANT: CONFIGURE YOUR API KEY HERE 
+      Replace "YOUR_API_KEY_HERE" with your actual Google Gemini API key.
+    -->
+    <script>
+      window.process = {
+        env: {
+          API_KEY: "YOUR_API_KEY_HERE"
+        }
+      };
+    </script>
+
+    <script type="text/babel" data-presets="react">
+      // React is available globally, so we can destructure its hooks.
+      const { useState, useEffect, useCallback } = React;
+
+      // --- All Application Code ---
+      
+      // Enums from types.ts
+      const Difficulty = {
+        Simple: 'Simple',
+        Medium: 'Medium',
+        Hard: 'Hard',
+      };
+
+      const GamePhase = {
+        Setup: 'Setup',
+        Loading: 'Loading',
+        Playing: 'Playing',
+        Finished: 'Finished',
+      };
+
+      // Constants from constants.ts
+      const POINTS_PER_DIFFICULTY = {
+        [Difficulty.Simple]: 10,
+        [Difficulty.Medium]: 20,
+        [Difficulty.Hard]: 30,
+      };
+
+      const QUESTIONS_TO_FETCH = 50;
+      const ROUNDS_PER_GAME = 10;
+      const GEMINI_MODEL = 'gemini-2.5-flash';
+
+      // Icons from components/Icons.tsx
+      const TrophyIcon = ({ className }) => (
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" className={className}>
+            <path fillRule="evenodd" d="M4.5 3.75a3 3 0 00-3 3v10.5a3 3 0 003 3h15a3 3 0 003-3V6.75a3 3 0 00-3-3h-15zm4.125 3a2.25 2.25 0 100 4.5 2.25 2.25 0 000-4.5zm-3.875 3.75a.75.75 0 01.75-.75h13.5a.75.75 0 010 1.5h-13.5a.75.75 0 01-.75-.75zM15 6.75a2.25 2.25 0 104.5 0 2.25 2.25 0 00-4.5 0z" clipRule="evenodd" />
+            <path d="M8.625 15a.75.75 0 01.75-.75h5.25a.75.75 0 010 1.5h-5.25a.75.75 0 01-.75-.75z" />
+        </svg>
+      );
+
+      const SunIcon = ({ className }) => (
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" className={className}>
+              <path d="M12 2.25a.75.75 0 01.75.75v2.25a.75.75 0 01-1.5 0V3a.75.75 0 01.75-.75zM7.5 12a4.5 4.5 0 119 0 4.5 4.5 0 01-9 0zM18.894 6.106a.75.75 0 010 1.06l-1.591 1.59a.75.75 0 11-1.06-1.06l1.59-1.59a.75.75 0 011.06 0zM21.75 12a.75.75 0 01-.75.75h-2.25a.75.75 0 010-1.5h2.25a.75.75 0 01.75.75zM17.894 17.894a.75.75 0 01-1.06 0l-1.59-1.591a.75.75 0 111.06-1.06l1.59 1.59a.75.75 0 010 1.06zM12 18.75a.75.75 0 01.75.75v2.25a.75.75 0 01-1.5 0v-2.25a.75.75 0 01.75-.75zM5.106 17.894a.75.75 0 010-1.06l1.59-1.59a.75.75 0 011.06 1.06l-1.59 1.59a.75.75 0 01-1.06 0zM3 12a.75.75 0 01.75-.75h2.25a.75.75 0 010 1.5H3.75A.75.75 0 013 12zM6.106 5.106a.75.75 0 011.06 0l1.59 1.591a.75.75 0 11-1.06 1.06L6.106 6.166a.75.75 0 010-1.06z" />
+          </svg>
+      );
+      
+      // Service from services/geminiService.ts
+      const fetchTriviaQuestions = async () => {
+        const { GoogleGenAI, GenAIType: Type } = window;
+        if (!GoogleGenAI || !Type) {
+            console.error("Gemini AI SDK not loaded yet.");
+            return []; // or throw an error
+        }
+        
+        const ai = new GoogleGenAI({ apiKey: process.env.API_KEY });
+
+        const responseSchema = {
+            type: Type.ARRAY,
+            items: {
+                type: Type.OBJECT,
+                properties: {
+                    question: { type: Type.STRING, description: 'The trivia question text.' },
+                    options: { type: Type.ARRAY, items: { type: Type.STRING }, description: 'An array of 4 strings: 3 incorrect answers and 1 correct answer.' },
+                    answer: { type: Type.STRING, description: 'The correct answer string, which must be one of the strings in the options array.' },
+                    difficulty: { type: Type.STRING, enum: [Difficulty.Simple, Difficulty.Medium, Difficulty.Hard], description: 'The difficulty level of the question.' },
+                },
+                required: ['question', 'options', 'answer', 'difficulty'],
+            },
+        };
+
+        try {
+            const prompt = `Generate ${QUESTIONS_TO_FETCH} unique and engaging trivia questions about the Solar PV (Photovoltaic) industry specifically in India. The questions should cover a wide range of topics including government policies (like the National Solar Mission), key technological milestones, major solar parks and projects (e.g., Bhadla, Pavagada), leading companies, important statistics, and historical context. Ensure each question has exactly 4 options: one correct answer and three plausible but incorrect distractors. The correct answer must be present in the options array. Vary the difficulty of the questions.`;
+            
+            const response = await ai.models.generateContent({
+                model: GEMINI_MODEL,
+                contents: prompt,
+                config: {
+                    responseMimeType: "application/json",
+                    responseSchema: responseSchema,
+                    temperature: 1,
+                },
+            });
+
+            const jsonText = response.text.trim();
+            const questions = JSON.parse(jsonText);
+            return questions.map(q => ({
+                ...q,
+                options: q.options.sort(() => Math.random() - 0.5)
+            }));
+        } catch (error) {
+            console.error("Error fetching trivia questions:", error);
+            return [ // Fallback questions
+                { question: "Which state in India is home to the Bhadla Solar Park, one of the largest in the world?", options: ["Rajasthan", "Gujarat", "Karnataka", "Tamil Nadu"], answer: "Rajasthan", difficulty: Difficulty.Simple },
+                { question: "What is the target for renewable energy capacity by 2030 under India's National Solar Mission?", options: ["100 GW", "175 GW", "500 GW", "250 GW"], answer: "500 GW", difficulty: Difficulty.Medium },
+                { question: "What does 'PM-KUSUM' scheme, launched by the Indian government, primarily focus on?", options: ["Rooftop solar for urban areas", "Solar-powered agricultural pumps", "Large-scale solar parks", "Solar panel manufacturing incentives"], answer: "Solar-powered agricultural pumps", difficulty: Difficulty.Hard },
+            ];
+        }
+      };
+
+      // Component from components/DifficultyBadge.tsx
+      const DifficultyBadge = ({ difficulty }) => {
+        const difficultyStyles = {
+            [Difficulty.Simple]: 'bg-green-500/80 text-green-100',
+            [Difficulty.Medium]: 'bg-yellow-500/80 text-yellow-100',
+            [Difficulty.Hard]: 'bg-red-500/80 text-red-100',
+        };
+        return (
+            <div className={`absolute top-4 right-4 px-3 py-1 text-sm font-bold rounded-full shadow-md ${difficultyStyles[difficulty]}`}>
+            {difficulty}
+            </div>
+        );
+      };
+
+      // Component from components/StartScreen.tsx
+      const StartScreen = ({ onStartGame }) => {
+        const [players, setPlayers] = useState(['Player 1']);
+        const [newPlayerName, setNewPlayerName] = useState('');
+
+        const handleAddPlayer = (e) => {
+            e.preventDefault();
+            if (newPlayerName.trim() && !players.includes(newPlayerName.trim()) && players.length < 4) {
+            setPlayers([...players, newPlayerName.trim()]);
+            setNewPlayerName('');
+            }
+        };
+
+        const removePlayer = (name) => {
+            setPlayers(players.filter(p => p !== name));
+        };
+        
+        const handleStart = () => {
+            if(players.length > 0) {
+            onStartGame(players);
+            }
+        }
+
+        return (
+            <div className="w-full max-w-md mx-auto bg-slate-800/50 backdrop-blur-sm p-8 rounded-2xl shadow-2xl text-white border border-slate-700">
+            <h2 className="text-4xl font-bold text-center text-yellow-300 mb-2">Solar Surge</h2>
+            <p className="text-center text-slate-300 mb-8">India's PV Trivia Challenge</p>
+            
+            <form onSubmit={handleAddPlayer} className="flex gap-2 mb-4">
+                <input
+                type="text"
+                value={newPlayerName}
+                onChange={(e) => setNewPlayerName(e.target.value)}
+                placeholder="Enter player name..."
+                className="flex-grow bg-slate-700/50 border border-slate-600 rounded-lg px-4 py-2 focus:outline-none focus:ring-2 focus:ring-yellow-400 transition"
+                maxLength={15}
+                />
+                <button type="submit" disabled={players.length >= 4} className="bg-yellow-500 text-slate-900 font-bold px-4 py-2 rounded-lg hover:bg-yellow-400 transition disabled:bg-slate-600 disabled:cursor-not-allowed">
+                Add
+                </button>
+            </form>
+
+            <div className="space-y-2 mb-8 min-h-[120px]">
+                {players.map((player, index) => (
+                <div key={index} className="flex justify-between items-center bg-slate-700/50 p-2 rounded-lg">
+                    <span className="font-semibold">{player}</span>
+                    {players.length > 1 && (
+                        <button onClick={() => removePlayer(player)} className="text-red-400 hover:text-red-300 font-bold text-xl px-2">&times;</button>
+                    )}
+                </div>
+                ))}
+            </div>
+            
+            <button 
+                onClick={handleStart} 
+                disabled={players.length === 0}
+                className="w-full bg-gradient-to-r from-orange-500 to-yellow-500 text-white font-bold py-3 rounded-lg text-lg hover:from-orange-600 hover:to-yellow-600 transition-transform transform hover:scale-105 disabled:from-slate-600 disabled:to-slate-700 disabled:cursor-not-allowed"
+            >
+                Start Game
+            </button>
+            </div>
+        );
+      };
+
+      // Component from components/EndScreen.tsx
+      const EndScreen = ({ players, onRestart }) => {
+        const sortedPlayers = [...players].sort((a, b) => b.score - a.score);
+        const winner = sortedPlayers[0];
+
+        return (
+            <div className="w-full max-w-md mx-auto bg-slate-800/50 backdrop-blur-sm p-8 rounded-2xl shadow-2xl text-white border border-slate-700 text-center">
+            <h2 className="text-4xl font-bold text-yellow-300 mb-4">Game Over!</h2>
+            
+            {winner && (
+                <div className="mb-8">
+                    <TrophyIcon className="w-24 h-24 text-yellow-400 mx-auto" />
+                    <p className="text-2xl font-bold mt-2">{winner.name} Wins!</p>
+                    <p className="text-slate-300 text-lg">{winner.score} Points</p>
+                </div>
+            )}
+
+            <h3 className="text-xl font-semibold mb-4 border-b border-slate-600 pb-2">Final Scores</h3>
+            <div className="space-y-3">
+                {sortedPlayers.map((player, index) => (
+                <div key={player.name} className="flex justify-between items-center bg-slate-700/50 p-3 rounded-lg text-lg">
+                    <span className="font-bold">{index + 1}. {player.name}</span>
+                    <span className="font-semibold text-yellow-300">{player.score}</span>
+                </div>
+                ))}
+            </div>
+            
+            <button 
+                onClick={onRestart} 
+                className="w-full mt-8 bg-gradient-to-r from-orange-500 to-yellow-500 text-white font-bold py-3 rounded-lg text-lg hover:from-orange-600 hover:to-yellow-600 transition-transform transform hover:scale-105"
+            >
+                Play Again
+            </button>
+            </div>
+        );
+      };
+
+      // Component from components/GameScreen.tsx
+      const GameScreen = ({ players, currentPlayerIndex, question, onAnswer, onNextQuestion, currentQuestionIndex }) => {
+        const [selectedAnswer, setSelectedAnswer] = useState(null);
+        const [isAnswered, setIsAnswered] = useState(false);
+
+        const currentPlayer = players[currentPlayerIndex];
+        const totalRounds = ROUNDS_PER_GAME;
+        const currentRound = Math.floor(currentQuestionIndex / players.length) + 1;
+
+        useEffect(() => {
+            setSelectedAnswer(null);
+            setIsAnswered(false);
+        }, [question]);
+
+        const handleAnswerClick = (option) => {
+            if (isAnswered) return;
+            
+            const isCorrect = option === question.answer;
+            const points = isCorrect ? POINTS_PER_DIFFICULTY[question.difficulty] : 0;
+            
+            setSelectedAnswer(option);
+            setIsAnswered(true);
+            onAnswer(isCorrect, points);
+        };
+
+        const getButtonClass = (option) => {
+            if (!isAnswered) return 'bg-slate-700/80 hover:bg-slate-600/80';
+            if (option === question.answer) return 'bg-green-600/90 ring-2 ring-green-300';
+            if (option === selectedAnswer) return 'bg-red-600/90';
+            return 'bg-slate-700/80 opacity-60';
+        };
+
+        return (
+            <div className="w-full max-w-4xl mx-auto flex flex-col gap-8">
+            <div className="flex justify-between items-center bg-slate-900/50 p-4 rounded-xl border border-slate-700">
+                <div className='flex gap-4'>
+                    {players.map((p, index) => (
+                        <div key={p.name} className={`px-4 py-2 rounded-lg transition-all duration-300 ${index === currentPlayerIndex ? 'bg-yellow-500 text-slate-900 font-bold shadow-lg scale-105' : 'bg-slate-700 text-white'}`}>
+                            <span>{p.name}: </span>
+                            <span>{p.score}</span>
+                        </div>
+                    ))}
+                </div>
+                <div className="text-lg font-semibold text-slate-300">
+                Round {Math.min(currentRound, totalRounds)} / {totalRounds}
+                </div>
+            </div>
+
+            <div className="relative bg-slate-800/80 backdrop-blur-sm p-8 rounded-2xl shadow-2xl border border-slate-700 text-white flex flex-col items-center">
+                <DifficultyBadge difficulty={question.difficulty} />
+                <p className="text-center text-slate-300 mb-6 text-lg">{currentPlayer.name}'s Turn</p>
+                <h3 className="text-2xl md:text-3xl font-bold text-center mb-8 leading-tight min-h-[100px]">{question.question}</h3>
+                <div className="w-full grid grid-cols-1 md:grid-cols-2 gap-4">
+                {question.options.map((option) => (
+                    <button key={option} onClick={() => handleAnswerClick(option)} disabled={isAnswered} className={`p-4 rounded-lg text-lg font-medium text-left transition-all duration-300 transform ${getButtonClass(option)} disabled:cursor-not-allowed`}>
+                    {option}
+                    </button>
+                ))}
+                </div>
+                {isAnswered && (
+                    <button onClick={onNextQuestion} className="mt-8 w-1/2 bg-gradient-to-r from-orange-500 to-yellow-500 text-white font-bold py-3 rounded-lg text-lg hover:from-orange-600 hover:to-yellow-600 transition-transform transform hover:scale-105">
+                    Next
+                    </button>
+                )}
+            </div>
+            </div>
+        );
+      };
+
+      // Main App component from App.tsx
+      const App = () => {
+        const [gamePhase, setGamePhase] = useState(GamePhase.Setup);
+        const [players, setPlayers] = useState([]);
+        const [questions, setQuestions] = useState([]);
+        const [currentQuestionIndex, setCurrentQuestionIndex] = useState(0);
+        const [currentPlayerIndex, setCurrentPlayerIndex] = useState(0);
+        const [error, setError] = useState(null);
+
+        const loadQuestions = useCallback(async () => {
+            try {
+            setError(null);
+            setGamePhase(GamePhase.Loading);
+            const fetchedQuestions = await fetchTriviaQuestions();
+            if(fetchedQuestions.length === 0) {
+                throw new Error("Failed to fetch questions from the API.");
+            }
+            setQuestions(fetchedQuestions);
+            setGamePhase(GamePhase.Playing);
+            } catch (err) {
+            setError(err instanceof Error ? err.message : "An unknown error occurred.");
+            setGamePhase(GamePhase.Setup);
+            }
+        }, []);
+
+        const handleStartGame = (playerNames) => {
+            setPlayers(playerNames.map(name => ({ name, score: 0 })));
+            setCurrentQuestionIndex(0);
+            setCurrentPlayerIndex(0);
+            loadQuestions();
+        };
+
+        const handleAnswer = (correct, points) => {
+            if (correct) {
+            const updatedPlayers = [...players];
+            updatedPlayers[currentPlayerIndex].score += points;
+            setPlayers(updatedPlayers);
+            }
+        };
+        
+        const handleNextQuestion = () => {
+            const totalQuestionsToPlay = Math.min(questions.length, players.length * ROUNDS_PER_GAME);
+            if (currentQuestionIndex + 1 >= totalQuestionsToPlay) {
+            setGamePhase(GamePhase.Finished);
+            } else {
+            setCurrentPlayerIndex((prevIndex) => (prevIndex + 1) % players.length);
+            setCurrentQuestionIndex((prevIndex) => prevIndex + 1);
+            }
+        };
+
+        const handleRestart = () => {
+            setGamePhase(GamePhase.Setup);
+            setPlayers([]);
+            setQuestions([]);
+            setCurrentQuestionIndex(0);
+            setCurrentPlayerIndex(0);
+        };
+        
+        const renderContent = () => {
+            switch (gamePhase) {
+            case GamePhase.Setup:
+                return <StartScreen onStartGame={handleStartGame} />;
+            case GamePhase.Loading:
+                return (
+                <div className="text-center text-white">
+                    <SunIcon className="w-24 h-24 text-yellow-400 mx-auto animate-spin-slow mb-4" />
+                    <h2 className="text-3xl font-bold">Generating Solar Knowledge...</h2>
+                    <p className="text-slate-300 mt-2">Please wait while we prepare your trivia questions.</p>
+                </div>
+                );
+            case GamePhase.Playing:
+                if (questions.length === 0 || players.length === 0) {
+                    return <div className='text-white'>Error: No questions or players.</div>
+                }
+                return (
+                <GameScreen
+                    players={players}
+                    currentPlayerIndex={currentPlayerIndex}
+                    question={questions[currentQuestionIndex]}
+                    onAnswer={handleAnswer}
+                    onNextQuestion={handleNextQuestion}
+                    currentQuestionIndex={currentQuestionIndex}
+                />
+                );
+            case GamePhase.Finished:
+                return <EndScreen players={players} onRestart={handleRestart} />;
+            default:
+                return <StartScreen onStartGame={handleStartGame} />;
+            }
+        };
+
+        return (
+            <div className="min-h-screen bg-slate-900 bg-[radial-gradient(ellipse_80%_80%_at_50%_-20%,rgba(252,211,77,0.2),rgba(255,255,255,0))] text-white font-sans flex flex-col items-center justify-center p-4">
+            {error && (
+                <div className="bg-red-500/80 p-4 rounded-lg mb-4 max-w-md w-full text-center">
+                <strong>Error:</strong> {error}
+                </div>
+            )}
+            {renderContent()}
+            </div>
+        );
+      };
+
+      // Bootstrap the app
+      const rootElement = document.getElementById('root');
+      const root = ReactDOM.createRoot(rootElement);
+      root.render(<App />);
+    </script>
+</body>
+</html>
